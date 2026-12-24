@@ -175,7 +175,7 @@
 
 	onMount(async () => {
 		initial().then((d) => {
-			if (d.response.headers.has('Link')) {
+			if (d.response?.headers.has('Link')) {
 				dataAttributionLink = d.response.headers
 					.get('Link')!
 					.replace(/^<(.*)>; rel="license"$/, '$1');
@@ -865,7 +865,7 @@
 						const { data, error, response } = await oneToAll(isochronesQuery);
 						if (error) {
 							isochronesOptions.status = 'FAILED';
-							isochronesOptions.errorCode = response.status;
+							isochronesOptions.errorCode = response?.status ?? 0;
 							isochronesOptions.errorMessage = error.error;
 							return;
 						}

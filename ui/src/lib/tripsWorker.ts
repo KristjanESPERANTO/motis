@@ -56,7 +56,7 @@ const metaDataMap = new Map<string, MetaData>();
 let metadata: MetaData[] = [];
 const fetchData = async (query: Parameters<typeof trips>[0]) => {
 	const { data, response } = await trips(query);
-	status = response.status;
+	status = response?.status ?? 0;
 	if (!data) return;
 
 	tripsMap.clear();
