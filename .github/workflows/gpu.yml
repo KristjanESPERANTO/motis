@@ -1,23 +1,59 @@
 name: GPU Validation
 
 on:
-  push:
-    branches: [ master, gouda ]
-    paths-ignore:
-      - 'ui/**'
-  pull_request:
-    branches: [ master ]
-    paths-ignore:
-      - 'ui/**'
+  schedule:
+    - cron: "0 2 * * *"
   workflow_dispatch:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
+  check-new-commit:
+    runs-on: ubuntu-latest
+    outputs:
+      should_run: ${{ steps.check.outputs.should_run }}
+    permissions:
+      actions: read
+    steps:
+      - name: Compare with last successful run
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          last_success_sha=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/workflows/gpu.yml/runs?status=success&per_page=1" \
+            --jq '.workflow_runs[0].head_sha // ""')
+
+          echo "Current SHA: $CURRENT_SHA"
+          echo "Last successfully validated SHA: ${last_success_sha:-none}"
+
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            echo "Manual run requested."
+            should_run=true
+          elif [[ -z "$last_success_sha" ]]; then
+            echo "No previous successful validation found."
+            should_run=true
+          elif [[ "$CURRENT_SHA" != "$last_success_sha" ]]; then
+            echo "A new commit needs validation."
+            should_run=true
+          else
+            echo "Current commit was already validated."
+            should_run=false
+          fi
+
+          echo "should_run=$should_run" >> "$GITHUB_OUTPUT"
+
   gpu-validate:
-    runs-on: [ self-hosted, linux, x64, gpu ]
+    needs: check-new-commit
+    if: needs.check-new-commit.outputs.should_run == 'true'
+    runs-on: [self-hosted, linux, x64, gpu]
     env:
       DEBIAN_FRONTEND: noninteractive
       BUILDCACHE_COMPRESS: true
