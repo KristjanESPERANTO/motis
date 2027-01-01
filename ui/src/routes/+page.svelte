@@ -793,7 +793,7 @@
 			? error.status
 			: undefined;
 	});
-	const isochronesPending = $derived(isochronesRequest.isFetching);
+	const isochronesPending = $derived(isochronesRequest.isPending || isochronesRequest.isFetching);
 	let baseResponse = $state<Promise<PlanResponse>>();
 	let routingResponses = $state<Array<Promise<PlanResponse>>>([]);
 	let stopNameFromResponse = $state<string>('');
@@ -891,7 +891,7 @@
 		}
 	});
 	$effect(() => {
-		if (dataLoaded && isochronesQuery && activeTab == 'isochrones') {
+		if (isochronesQuery && activeTab == 'isochrones') {
 			const opacity = isochronesOpacity;
 			untrack(() => {
 				const q = isochronesQuery.query;
