@@ -739,8 +739,6 @@
 						maxPostTransitTime,
 						elevationCosts,
 						maxMatchingDistance: pedestrianProfile == 'WHEELCHAIR' ? 8 : 250,
-						ignorePreTransitRentalReturnConstraints,
-						ignorePostTransitRentalReturnConstraints,
 						...(includeHgvOptions(preTransitModes, postTransitModes)
 							? {
 									vehicleHeight,
