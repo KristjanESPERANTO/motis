@@ -25,18 +25,35 @@
 
 	const baseUrl = client.getConfig().baseUrl;
 
+	const parseResponse = async (method: string, path: string, response: Response) => {
+		if (!response.ok) {
+			throw new Error(`${method} ${path} failed with status ${response.status}`);
+		}
+		return await response.json();
+	};
+
 	const post = async (path: string, req: unknown) => {
 		const response = await fetch(`${baseUrl}${path}`, {
 			method: 'POST',
 			headers: { 'Content-Type': 'application/json' },
 			body: JSON.stringify(req)
 		});
-		return await response.json();
+		return await parseResponse('POST', path, response);
 	};
 
 	const get = async (path: string) => {
 		const response = await fetch(`${baseUrl}${path}`);
-		return await response.json();
+		return await parseResponse('GET', path, response);
+	};
+
+	const handleRequestError = (label: string, error: unknown) => {
+		console.error(`Failed to fetch debug ${label}`, error);
+		return undefined;
+	};
+	const emptyFeatureCollection: GeoJsonType = { type: 'FeatureCollection', features: [] };
+	const handleLayerError = (label: string, error: unknown) => {
+		handleRequestError(label, error);
+		return emptyFeatureCollection;
 	};
 
 	type Location = {
@@ -115,11 +132,23 @@
 		debug && bounds && zoom > 15 ? maplibregl.LngLatBounds.convert(bounds) : null
 	);
 	let fps = $derived(
-		id && bounds && debug ? transfers<false>({ query: { id } }).then((x) => x.data) : undefined
+		id && bounds && debug
+			? transfers<false>({ query: { id } })
+					.then((x) => x.data)
+					.catch((error) => handleRequestError('transfers', error))
+			: undefined
 	);
-	let matches = $derived(debugBounds ? getMatches(debugBounds) : undefined);
+	let matches = $derived(
+		debugBounds
+			? getMatches(debugBounds).catch((error) => handleLayerError('matches', error))
+			: undefined
+	);
 	let flex = $derived(
-		bounds && debug ? getFlex(maplibregl.LngLatBounds.convert(bounds)) : undefined
+		bounds && debug
+			? getFlex(maplibregl.LngLatBounds.convert(bounds)).catch((error) =>
+					handleLayerError('flex', error)
+				)
+			: undefined
 	);
 
 	const parseElevator = (e: { outOfService: string | [string, string][] }) => {
@@ -134,23 +163,42 @@
 		};
 	};
 
+	const loadLayer = (
+		fetcher: () => Promise<GeoJsonType>,
+		set: (data: GeoJsonType | null) => void,
+		label: string
+	) => {
+		let active = true;
+		(async () => {
+			try {
+				const response = await fetcher();
+				if (active) {
+					set(response);
+				}
+			} catch (error) {
+				if (active) {
+					handleRequestError(label, error);
+					set(null);
+				}
+			}
+		})();
+
+		return () => {
+			active = false;
+		};
+	};
+
 	let graph = $state<null | GeoJsonType>(null);
 	$effect(() => {
 		if (!debugBounds) {
 			graph = null;
 			return;
 		}
-
-		let active = true;
-		getGraph(debugBounds, level).then((response: GeoJsonType) => {
-			if (active) {
-				graph = response;
-			}
-		});
-
-		return () => {
-			active = false;
-		};
+		return loadLayer(
+			() => getGraph(debugBounds, level),
+			(data) => (graph = data),
+			'graph'
+		);
 	});
 
 	let elevators = $state<null | GeoJsonType>(null);
@@ -159,17 +207,11 @@
 			elevators = null;
 			return;
 		}
-
-		let active = true;
-		getElevators(debugBounds).then((response: GeoJsonType) => {
-			if (active) {
-				elevators = response;
-			}
-		});
-
-		return () => {
-			active = false;
-		};
+		return loadLayer(
+			() => getElevators(debugBounds),
+			(data) => (elevators = data),
+			'elevators'
+		);
 	});
 
 	let profile = $state<string>();
@@ -186,12 +228,17 @@
 					destination: toLocation(destination),
 					profile,
 					direction: 'forward'
-				})
+				}).catch((error) => handleLayerError('route', error))
 			: undefined
 	);
 
-	let elevatorUpdate = $state<Promise<Response> | null>(null);
+	let elevatorUpdate = $state<Promise<unknown> | null>(null);
 	let elevator = $state<Elevator | null>(null);
+	const requestElevatorUpdate = (update: { id: number; status: ElevatorStatus }) => {
+		elevatorUpdate = updateElevator(update).catch((error) =>
+			handleRequestError('elevator update', error)
+		);
+	};
 </script>
 
 <Button
@@ -297,7 +344,7 @@
 						class="w-48"
 						variant="outline"
 						onclick={() => {
-							elevatorUpdate = updateElevator(elevator!);
+							requestElevatorUpdate(elevator!);
 						}}
 					>
 						{#if elevatorUpdate != null}
@@ -313,7 +360,7 @@
 
 					<Button
 						onclick={() => {
-							elevatorUpdate = updateElevator({
+							requestElevatorUpdate({
 								id: elevator!.id,
 								status: elevator!.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE'
 							});
