@@ -111,6 +111,69 @@ test('isochrone network failures do not get an HTTP status', async ({ page }) =>
 	await expect(page.getByText('Check your connection and reload the page.')).toBeVisible();
 });
 
+test('isochrone results finish loading successfully', async ({ page }) => {
+	await setupInitial(page);
+	let releaseRequest: () => void = () => {};
+	let markStarted: () => void = () => {};
+	const requestStarted = new Promise<void>((resolve) => (markStarted = resolve));
+	await page.route('**/api/v6/one-to-all**', async (route) => {
+		await new Promise<void>((resolve) => {
+			releaseRequest = resolve;
+			markStarted();
+		});
+		await route.fulfill({
+			json: { all: [{ place: { lat: 48.14, lon: 11.58, name: 'Munich' }, duration: 10 }] }
+		});
+	});
+
+	const errors: Error[] = [];
+	page.on('pageerror', (error) => errors.push(error));
+	await page.goto('/?one=48.137154,11.576124&oneName=Munich&language=en', {
+		waitUntil: 'domcontentloaded'
+	});
+	await expect(page.locator('.animate-spin')).toBeVisible();
+	await requestStarted;
+	releaseRequest();
+	await expect(page.locator('.animate-spin')).not.toBeVisible();
+	await expect(page.getByRole('region', { name: 'Map' })).toBeVisible();
+	expect(errors).toEqual([]);
+});
+
+test('isochrone results are retained when switching tabs', async ({ page }) => {
+	await setupInitial(page);
+	let requests = 0;
+	await page.route('**/api/v6/one-to-all**', (route) => {
+		requests += 1;
+		return route.fulfill({ json: { all: [] } });
+	});
+
+	await page.goto('/?one=48.137154,11.576124&oneName=Munich&language=en');
+	await expect(page.getByRole('heading', { name: '204 No results' })).toBeVisible();
+	await page.getByRole('tab', { name: 'Connections' }).click();
+	await page.getByRole('tab', { name: 'Isochrones' }).click();
+	await expect(page.getByRole('heading', { name: '204 No results' })).toBeVisible();
+	await page.waitForTimeout(800);
+	expect(requests).toBe(1);
+});
+
+test('isochrone requests show an error while offline', async ({ page, context }) => {
+	await setupInitial(page);
+	let requests = 0;
+	await page.route('**/api/v6/one-to-all**', (route) => {
+		requests += 1;
+		return requests === 1 ? route.fulfill({ json: { all: [] } }) : route.continue();
+	});
+
+	await page.goto('/?one=48.137154,11.576124&oneName=Munich&language=en');
+	await expect(page.getByRole('heading', { name: '204 No results' })).toBeVisible();
+	await context.setOffline(true);
+	const time = page.getByRole('tabpanel', { name: 'Isochrones' }).getByRole('textbox');
+	await time.fill('2030-01-02T03:04');
+	await time.blur();
+	await expect.poll(() => requests).toBe(2);
+	await expect(page.getByRole('heading', { name: 'Isochrones: Request failed' })).toBeVisible();
+});
+
 test('outdated isochrone requests are canceled', async ({ page }) => {
 	await setupInitial(page);
 	const routerErrors: string[] = [];
