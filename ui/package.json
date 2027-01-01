@@ -21,7 +21,7 @@
 	"devDependencies": {
 		"@eslint/eslintrc": "^3.3.7",
 		"@eslint/js": "^10.0.1",
-		"@hey-api/openapi-ts": "^0.53.12",
+		"@hey-api/openapi-ts": "0.99.0",
 		"@playwright/test": "^1.66.1",
 		"@sveltejs/adapter-static": "^3.0.10",
 		"@sveltejs/kit": "^2.50.2",
