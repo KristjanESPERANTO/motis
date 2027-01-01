@@ -32,3 +32,8 @@ export type MetaData = {
 	departureDelay: number;
 	arrivalDelay: number;
 };
+
+export type TripsFetchError = {
+	kind: 'request' | 'processing';
+	message: string;
+};

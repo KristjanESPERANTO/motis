@@ -7,7 +7,7 @@ import {
 	type QuerySerializerOptions,
 	type TripSegment
 } from '@motis-project/motis-client';
-import type { Trip, TransferData, MetaData } from './types';
+import type { Trip, TransferData, MetaData, TripsFetchError } from './types';
 import { getDelayColor, hexToRgb } from './Color';
 import { getModeStyle, getColor } from './modeStyle';
 
@@ -50,15 +50,10 @@ const getSpacialData = (
 };
 
 //PROCESSING
-let status: number;
 const tripsMap = new Map<string, Trip>();
 const metaDataMap = new Map<string, MetaData>();
 let metadata: MetaData[] = [];
-const fetchData = async (query: Parameters<typeof trips>[0]) => {
-	const { data, response } = await trips(query);
-	status = response.status;
-	if (!data) return;
-
+const processData = (data: TripSegment[], query: Parameters<typeof trips>[0]) => {
 	tripsMap.clear();
 	metaDataMap.clear();
 
@@ -294,10 +289,34 @@ self.onmessage = async (e) => {
 			client.setConfig({ baseUrl: e.data.baseUrl, querySerializer });
 			break;
 		}
-		case 'fetch':
-			await fetchData({ query: e.data.query });
-			postMessage({ type: 'fetch-complete', status });
+		case 'fetch': {
+			let status: number | undefined;
+			let error: TripsFetchError | undefined;
+			try {
+				let result: Awaited<ReturnType<typeof trips>> | undefined;
+				try {
+					result = await trips({ query: e.data.query });
+				} catch (e) {
+					error = { kind: 'request', message: String(e) };
+				}
+
+				if (result) {
+					status = result.response?.status;
+					if ('error' in result && result.error) {
+						error = { kind: 'request', message: String(result.error) };
+					} else if (result.data) {
+						try {
+							processData(result.data, { query: e.data.query });
+						} catch (e) {
+							error = { kind: 'processing', message: String(e) };
+						}
+					}
+				}
+			} finally {
+				postMessage({ type: 'fetch-complete', status, error });
+			}
 			break;
+		}
 		case 'update': {
 			const positions = new Float64Array(e.data.positions.buffer);
 			const angles = new Float32Array(e.data.angles.buffer);

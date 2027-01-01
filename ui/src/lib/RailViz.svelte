@@ -7,7 +7,7 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import { createTripPopupContent } from './tripPopup';
 	import { onClickTrip } from './utils';
-	import type { MetaData } from './types';
+	import type { MetaData, TripsFetchError } from './types';
 	import Control from './map/Control.svelte';
 	import { client } from '@motis-project/motis-client';
 	import type { PickingInfo } from '@deck.gl/core';
@@ -45,6 +45,7 @@
 
 	//TRANSFERABLES
 	let isProcessing = false;
+	let requestedQuery: typeof query;
 	const TRIPS_NUM = 12000;
 	const positions = new Float64Array(TRIPS_NUM * 2);
 	const angles = new Float32Array(TRIPS_NUM);
@@ -152,11 +153,15 @@
 	};
 
 	// UPDATE
+	const fetchTrips = (nextQuery: NonNullable<typeof query>) => {
+		isProcessing = true;
+		requestedQuery = nextQuery;
+		worker.postMessage({ type: 'fetch', query: nextQuery });
+	};
 	$effect(() => {
 		if (!query || isProcessing || canceled) return;
 		untrack(() => {
-			isProcessing = true;
-			worker.postMessage({ type: 'fetch', query });
+			fetchTrips(query!);
 		});
 	});
 	setInterval(() => {
@@ -166,7 +171,8 @@
 	}, 60000);
 
 	//SETUP
-	let status = $state();
+	let status = $state<number | undefined>();
+	let error = $state<TripsFetchError | undefined>();
 	let overlay: MapLibreOverlay;
 	let worker: Worker;
 	let metadata: MetaData | undefined = $state();
@@ -177,8 +183,12 @@
 		worker.onmessage = (e) => {
 			if (e.data.type == 'fetch-complete') {
 				status = e.data.status;
+				error = e.data.error;
 				activeHoverIndex = -1;
 				isProcessing = false;
+				if (query && !canceled && query !== requestedQuery) {
+					fetchTrips(query);
+				}
 			} else {
 				const { positions, angles, length, colors } = e.data;
 				DATA.positions = new Float64Array(positions.buffer);
@@ -214,6 +224,8 @@
 	});
 </script>
 
-{#if status && status !== 200}
+{#if error}
+	<Control position="bottom-left">trips {error.kind} failed: {error.message}</Control>
+{:else if status && status !== 200}
 	<Control position="bottom-left">trips response status: {status}</Control>
 {/if}

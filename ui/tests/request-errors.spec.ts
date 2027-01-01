@@ -148,3 +148,83 @@ test('outdated isochrone requests are canceled', async ({ page }) => {
 	await expect(page.getByText('Outdated request', { exact: true })).not.toBeVisible();
 	expect(routerErrors).toEqual([]);
 });
+
+test('trip worker reports network failures and completes the request', async ({ page }) => {
+	await setupInitial(page);
+	let tripsRequests = 0;
+	await page.route('**/api/v6/map/trips**', async (route) => {
+		tripsRequests += 1;
+		await route.abort('failed');
+	});
+
+	await page.goto('/?language=en');
+	await page.getByRole('button', { name: 'Stops' }).click();
+	await page.getByRole('option', { name: 'Timetable: Delays' }).click();
+
+	await expect.poll(() => tripsRequests).toBeGreaterThan(0);
+	await expect(page.getByText(/trips request failed:/)).toBeVisible();
+
+	await page.getByRole('region', { name: 'Map' }).hover();
+	await page.mouse.wheel(0, -500);
+	await expect.poll(() => tripsRequests).toBeGreaterThan(1);
+});
+
+test('trip worker fetches the latest map view after a request fails', async ({ page }) => {
+	await setupInitial(page);
+	let tripsRequests = 0;
+	let finishFirstRequest: () => void = () => {};
+	const firstRequestFinished = new Promise<void>((resolve) => {
+		finishFirstRequest = resolve;
+	});
+	await page.route('**/api/v6/map/trips**', async (route) => {
+		tripsRequests += 1;
+		if (tripsRequests === 1) {
+			await firstRequestFinished;
+			await route.abort('failed');
+		} else {
+			await route.fulfill({ json: [] });
+		}
+	});
+
+	await page.goto('/?language=en');
+	await page.getByRole('button', { name: 'Stops' }).click();
+	await page.getByRole('option', { name: 'Timetable: Delays' }).click();
+	await expect.poll(() => tripsRequests).toBe(1);
+
+	const scale = page.locator('.maplibregl-ctrl-scale');
+	const originalScale = await scale.innerText();
+	await page.getByRole('region', { name: 'Map' }).hover();
+	await page.mouse.wheel(0, -500);
+	await expect(scale).not.toHaveText(originalScale);
+	await page.evaluate(
+		() =>
+			new Promise<void>((resolve) => {
+				let previous = '';
+				let stableFrames = 0;
+				const checkScale = () => {
+					const current = document.querySelector('.maplibregl-ctrl-scale')?.outerHTML ?? '';
+					stableFrames = current === previous ? stableFrames + 1 : 0;
+					previous = current;
+					if (stableFrames >= 60) resolve();
+					else requestAnimationFrame(checkScale);
+				};
+				requestAnimationFrame(checkScale);
+			})
+	);
+
+	finishFirstRequest();
+	await expect.poll(() => tripsRequests).toBe(2);
+});
+
+test('trip worker distinguishes invalid trip data from request failures', async ({ page }) => {
+	await setupInitial(page);
+	await page.route('**/api/v6/map/trips**', (route) =>
+		route.fulfill({ status: 200, json: [{ trips: [] }] })
+	);
+
+	await page.goto('/?language=en');
+	await page.getByRole('button', { name: 'Stops' }).click();
+	await page.getByRole('option', { name: 'Timetable: Delays' }).click();
+
+	await expect(page.getByText(/trips processing failed:/)).toBeVisible();
+});
